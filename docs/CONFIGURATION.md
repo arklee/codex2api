@@ -214,6 +214,51 @@ API Key 启用多个 RPM/RPD/费用/Token 窗口时，Redis 会通过一次 `MGE
 
 ---
 
+### 本地性能诊断（团队分支）
+
+默认关闭。在包含此功能的构建中设置 `CODEX_DIAGNOSTICS_ENABLED=true`，重建容器后生效。
+`CODEX_DIAGNOSTICS_DIR` 默认 `/data/diagnostics`，每个实例独占一个非公开目录。
+关闭时设为 `false` 并重建容器，不影响数据库，已保存的诊断文件保留。
+
+**已有 SQLite 部署**：先备份数据和当前镜像，核对应用版本及数据库迁移兼容性。
+不要直接切换到 `docker-compose.sqlite.local.yml`，它默认使用另一份卷。
+例如在团队分支构建 `docker build -t codex2api-team:perf-v1 .`，在原部署目录
+另存 `compose.perf.yml`，只覆盖镜像：
+
+```yaml
+services:
+  codex2api:
+    image: codex2api-team:perf-v1
+```
+
+```bash
+docker compose -f docker-compose.sqlite.yml -f compose.perf.yml config --volumes
+docker compose -f docker-compose.sqlite.yml -f compose.perf.yml up -d --pull never
+```
+
+每 5 秒采样，最近 60 点仅存内存。同一条件连续 3 次满足会保存事件，冷却 15 分钟：
+
+- 进程 CPU ≥ 可用容量的 75%（Linux 考虑可见 cgroup v2 配额），或宿主忙碌 CPU ≥ 85%（不含 iowait、steal）。
+- 进程使用 ≥ 0.9 核且每个采样区间都出现首 Token ≥ 5 秒的用量事件。
+- 可用内存不足 500 MiB（宿主 MemAvailable 和可见 cgroup v2 内存限额余量取小，后者含页缓存影响）。
+
+日志中搜索 `[diagnostics]`。同一前缀的 `summary.json` 含触发原因和此前最多 5 分钟的指标，
+`after.json` 在约 2 分钟后或正常退出时写入。`interval_*` 是两个采样点间的用量事件数，
+含重试，WS 事件不等于活跃连接数。数据库等待是连接池累计等待，不是 SQL 执行耗时；
+缓存命中/失败是累计值；磁盘速率是整个进程的读写，不是单个 SQLite 文件的读写。
+Linux 以外部分指标不可用；缺失计数按零报告。不会读取正文、密钥或新增调试端口。
+
+正常内存条件下采集约 20 秒 CPU、堆和协程二进制 profile，不强制 GC。
+可用内存低于 1 GiB 或协程数达到 1 万时跳过协程快照；低于 500 MiB 跳过堆快照；
+低于 200 MiB 不启动或提前结束 CPU 采样。仅管理本模块输出，保留最多 7 天，
+总预算 200 MiB，按事件提前腾出空间。文件含内部符号及路径，**不要公开分享**。
+使用与事故同一构建的二进制进行分析，例如：
+
+```bash
+go tool pprof -top ./codex2api ./事件前缀-cpu.pprof
+go tool pprof -top -inuse_space ./codex2api ./事件前缀-heap.pprof
+```
+
 ## 系统设置（数据库）
 
 系统设置存储在数据库的 `SystemSettings` 表中，可通过管理后台 `/admin/settings` 实时修改。

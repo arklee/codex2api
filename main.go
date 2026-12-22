@@ -23,6 +23,7 @@ import (
 	"github.com/codex2api/cache"
 	"github.com/codex2api/config"
 	"github.com/codex2api/database"
+	"github.com/codex2api/internal/diagnostics"
 	"github.com/codex2api/internal/i18n"
 	"github.com/codex2api/internal/imagestore"
 	"github.com/codex2api/internal/version"
@@ -742,6 +743,9 @@ func main() {
 	log.Println("==========================================")
 
 	// 优雅关闭
+	waitDiagnostics := diagnostics.Start(backgroundCtx, func() diagnostics.Workload {
+		return diagnosticWorkload(store, db)
+	})
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: r,
@@ -787,6 +791,7 @@ func main() {
 		}
 	}
 	store.Stop()
+	waitDiagnostics()
 	// 所有请求入口和后台生产者停止后，再排空仍可能访问 Store、缓存或数据库的短任务。
 	if !db.DrainBackgroundTasks(2 * time.Second) {
 		log.Printf("部分后台任务未在关闭窗口内退出")

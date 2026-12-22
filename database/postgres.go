@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codex2api/internal/diagnostics"
 	"github.com/codex2api/internal/openaiidentity"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -4712,6 +4713,7 @@ func (db *DB) makeUsageLogEntry(log *UsageLogInput) (usageLogEntry, bool) {
 	if db == nil || log == nil {
 		return usageLogEntry{}, false
 	}
+	diagnostics.ObserveUsage(log.ViaWebsocket, log.StatusCode, log.FirstTokenMs)
 	log = SnapshotUsageLogBilling(log)
 	storeUsageLog := db.shouldStoreUsageLog(log)
 
