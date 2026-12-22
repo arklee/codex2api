@@ -1,0 +1,68 @@
+name: Team image
+
+on:
+  push:
+    branches: [team]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: team-image
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test on Linux
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/placeholder
+          go test -race -count=1 ./internal/diagnostics
+          go test -count=1 -timeout 10m ./...
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish team image
+        uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:team-${{ github.sha }}
+            ghcr.io/${{ github.repository }}:team
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            BUILD_VERSION=team-${{ github.sha }}
+            GOPROXY=https://proxy.golang.org,direct
+          cache-from: type=gha,scope=team
+          cache-to: type=gha,mode=max,scope=team
+      - name: Record deployment reference
+        run: echo '`ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}`' >> "$GITHUB_STEP_SUMMARY"
